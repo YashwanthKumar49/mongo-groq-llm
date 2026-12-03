@@ -24,45 +24,56 @@ db = mongo["training_center"]
 trainees = db["trainees"]
 
 try:
-    # Step 5: Retrieve all trainee records
+    # Step 5: Retrieve trainee records
     data = list(trainees.find({}))
-
-    print("Total trainees retrieved:", len(data))
-
-    # Step 6: Convert MongoDB data into JSON
     mongo_data = json.dumps(data, default=str)
 
-    # Step 7: Accept user question
-    question = input("\nAsk your question: ")
+    print("Trainee records loaded:", len(data))
+    print("Ask questions about the trainees.")
+    print("Type 'exit' to quit.")
 
-    # Step 8: Send question and database data to Groq
-    response = llm.chat.completions.create(
-        model="openai/gpt-oss-120b",
-        messages=[
-            {
-                "role": "system",
-                "content": (
-                    "Answer questions using only the given MongoDB data. "
-                    "If information is unavailable, clearly say so. "
-                    "Always respond in simple natural language."
-                )
-            },
-            {
-                "role": "user",
-                "content": f"""
-                MongoDB Data:
-                {mongo_data}
+    # Step 6: Keep accepting questions
+    while True:
+        question = input("\nYou: ").strip()
 
-                Question: {question}
-                """
-            }
-        ]
-    )
+        # Exit the chatbot
+        if question.lower() in ["exit", "quit"]:
+            print("Chatbot: Goodbye!")
+            break
 
-    # Step 9: Display AI response
-    print("\nGroq AI Response:")
-    print(response.choices[0].message.content)
+        # Ignore empty input
+        if not question:
+            print("Chatbot: Please enter a question.")
+            continue
+
+        # Step 7: Send the question and MongoDB data to Groq
+        response = llm.chat.completions.create(
+            model="openai/gpt-oss-120b",
+            messages=[
+                {
+                    "role": "system",
+                    "content": (
+                        "Answer questions using only the given MongoDB data. "
+                        "If the answer is not present in the data, say so. "
+                        "Respond in simple natural language."
+                    )
+                },
+                {
+                    "role": "user",
+                    "content": f"""
+                    MongoDB Data:
+                    {mongo_data}
+
+                    Question: {question}
+                    """
+                }
+            ]
+        )
+
+        # Step 8: Display the answer
+        answer = response.choices[0].message.content
+        print(f"\nChatbot: {answer}")
 
 finally:
-    # Step 10: Close MongoDB connection
+    # Step 9: Close MongoDB connection
     mongo.close()
