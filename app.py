@@ -1,79 +1,109 @@
-
 from pymongo import MongoClient
 from groq import Groq
 from dotenv import load_dotenv
 import os
 import json
 
-# Step 1: Load environment variables
 load_dotenv()
 
 api_key = os.getenv("GROQ_API_KEY")
-
 if not api_key:
     raise ValueError("GROQ_API_KEY is not set.")
 
-# Step 2: Initialize Groq
 llm = Groq(api_key=api_key)
 
-# Step 3: Connect to MongoDB
 mongo = MongoClient("mongodb://localhost:27017/")
-
-# Step 4: Select database and collection
 db = mongo["training_center"]
 trainees = db["trainees"]
 
-try:
-    # Step 5: Retrieve trainee records
-    data = list(trainees.find({}))
-    mongo_data = json.dumps(data, default=str)
 
-    print("Trainee records loaded:", len(data))
+def get_search_filter(question):
+    """Ask Groq for a simple name/course filter, then validate it."""
+    response = llm.chat.completions.create(
+        model="openai/gpt-oss-120b",
+        messages=[
+            {
+                "role": "system",
+                "content": (
+                    "Extract a MongoDB search filter from the user's question. "
+                    "Only use the fields 'name' or 'course'. "
+                    "Return only a JSON object like "
+                    '{"name": "Kavya"} or {"course": "Python"}. '
+                    "If no name or course filter applies, return {}. "
+                    "Do not include MongoDB operators or other fields."
+                ),
+            },
+            {"role": "user", "content": question},
+        ],
+    )
+
+    raw_filter = response.choices[0].message.content.strip()
+    try:
+        parsed_filter = json.loads(raw_filter)
+    except json.JSONDecodeError:
+        return {}
+
+    # Allow only simple string filters for approved fields.
+    if not isinstance(parsed_filter, dict):
+        return {}
+
+    safe_filter = {}
+    for field in ("name", "course"):
+        value = parsed_filter.get(field)
+        if isinstance(value, str) and value.strip():
+            safe_filter[field] = value.strip()
+
+    return safe_filter
+
+
+try:
     print("Ask questions about the trainees.")
     print("Type 'exit' to quit.")
 
-    # Step 6: Keep accepting questions
     while True:
         question = input("\nYou: ").strip()
 
-        # Exit the chatbot
         if question.lower() in ["exit", "quit"]:
             print("Chatbot: Goodbye!")
             break
 
-        # Ignore empty input
         if not question:
             print("Chatbot: Please enter a question.")
             continue
 
-        # Step 7: Send the question and MongoDB data to Groq
+        search_filter = get_search_filter(question)
+        if not search_filter:
+            print("Chatbot: Please specify a trainee name or course.")
+            continue
+
+        matching_records = list(trainees.find(search_filter, {"_id": 0}))
+
+        if not matching_records:
+            print("Chatbot: I couldn't find matching trainee records.")
+            continue
+
+        mongo_data = json.dumps(matching_records, default=str)
+
         response = llm.chat.completions.create(
             model="openai/gpt-oss-120b",
             messages=[
                 {
                     "role": "system",
                     "content": (
-                        "Answer questions using only the given MongoDB data. "
-                        "If the answer is not present in the data, say so. "
+                        "Answer using only the provided MongoDB records. "
+                        "If the records do not contain the answer, say so. "
                         "Respond in simple natural language."
-                    )
+                    ),
                 },
                 {
                     "role": "user",
-                    "content": f"""
-                    MongoDB Data:
-                    {mongo_data}
-
-                    Question: {question}
-                    """
-                }
-            ]
+                    "content": f"Records:\n{mongo_data}\n\nQuestion: {question}",
+                },
+            ],
         )
 
-        # Step 8: Display the answer
-        answer = response.choices[0].message.content
-        print(f"\nChatbot: {answer}")
+        print(f"\nChatbot: {response.choices[0].message.content}")
 
 finally:
-    # Step 9: Close MongoDB connection
     mongo.close()
+  
