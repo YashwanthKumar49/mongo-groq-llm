@@ -18,18 +18,22 @@ trainees = db["trainees"]
 
 
 def get_search_filter(question):
-    """Ask Groq for a simple name/course filter, then validate it."""
+    """Extract and validate a name, course, or age filter."""
     response = llm.chat.completions.create(
         model="openai/gpt-oss-120b",
         messages=[
             {
                 "role": "system",
                 "content": (
-                    "Extract a MongoDB search filter from the user's question. "
-                    "Only use the fields 'name' or 'course'. "
-                    "Return only a JSON object like "
-                    '{"name": "Kavya"} or {"course": "Python"}. '
-                    "If no name or course filter applies, return {}. "
+                    "Extract a search filter from the user's question. "
+                    "Return only a JSON object. "
+                    "Use 'name' for an exact name, 'course' for an exact course, "
+                    "or 'age_gt' for an age strictly greater than a number. "
+                    "Examples: "
+                    '{"name": "Kavya"}, '
+                    '{"course": "Python"}, '
+                    '{"age_gt": 27}. '
+                    "If no supported filter applies, return {}. "
                     "Do not include MongoDB operators or other fields."
                 ),
             },
@@ -43,15 +47,19 @@ def get_search_filter(question):
     except json.JSONDecodeError:
         return {}
 
-    # Allow only simple string filters for approved fields.
     if not isinstance(parsed_filter, dict):
         return {}
 
     safe_filter = {}
+
     for field in ("name", "course"):
         value = parsed_filter.get(field)
         if isinstance(value, str) and value.strip():
             safe_filter[field] = value.strip()
+
+    age_gt = parsed_filter.get("age_gt")
+    if isinstance(age_gt, int) and not isinstance(age_gt, bool):
+        safe_filter["age"] = {"$gt": age_gt}
 
     return safe_filter
 
