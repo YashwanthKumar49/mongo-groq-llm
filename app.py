@@ -6,6 +6,10 @@ import json
 
 load_dotenv()
 
+# -----------------------------
+# Configuration and connections
+# -----------------------------
+
 api_key = os.getenv("GROQ_API_KEY")
 if not api_key:
     raise ValueError("GROQ_API_KEY is not set.")
@@ -17,101 +21,196 @@ db = mongo["training_center"]
 trainees = db["trainees"]
 
 
-def get_search_filter(question):
-    """Extract and validate a name, course, or age filter."""
+# -----------------------------
+# Extract and validate options
+# -----------------------------
+
+def get_search_options(question):
+    """Extract and validate filters, sorting, and result limits."""
     response = llm.chat.completions.create(
         model="openai/gpt-oss-120b",
         messages=[
             {
                 "role": "system",
                 "content": (
-                    "Extract a search filter from the user's question. "
+                    "Extract search options from the user's question. "
                     "Return only a JSON object. "
-                    "Use 'name' for an exact name, 'course' for an exact course, "
-                    "or 'age_gt' for an age strictly greater than a number. "
+                    "Use 'name' for an exact trainee name and 'course' "
+                    "for an exact course. "
+                    "Use 'age_gt' for an age strictly greater than a number, "
+                    "or 'age_lt' for an age strictly less than a number. "
+                    "Use 'sort_by': 'age' when the user asks to sort by age. "
+                    "Use 'sort_order': 'asc' for youngest-to-oldest or "
+                    "'desc' for oldest-to-youngest. "
+                    "Use 'limit' for the requested number of results. "
+                    "For 'oldest' or 'highest age', use descending age order. "
+                    "For 'youngest' or 'lowest age', use ascending age order. "
                     "Examples: "
                     '{"name": "Kavya"}, '
-                    '{"course": "Python"}, '
-                    '{"age_gt": 27}. '
-                    "If no supported filter applies, return {}. "
-                    "Do not include MongoDB operators or other fields."
+                    '{"course": "Python", "age_gt": 25}, '
+                    '{"sort_by": "age", "sort_order": "desc", "limit": 3}. '
+                    "If an option does not apply, omit it. "
+                    "Do not include MongoDB operators or unsupported fields."
                 ),
             },
             {"role": "user", "content": question},
         ],
     )
 
-    raw_filter = response.choices[0].message.content.strip()
+    raw_options = response.choices[0].message.content.strip()
+
     try:
-        parsed_filter = json.loads(raw_filter)
+        parsed_options = json.loads(raw_options)
     except json.JSONDecodeError:
         return {}
 
-    if not isinstance(parsed_filter, dict):
+    if not isinstance(parsed_options, dict):
         return {}
 
-    safe_filter = {}
+    safe_options = {}
 
+    # Validate name and course.
     for field in ("name", "course"):
-        value = parsed_filter.get(field)
+        value = parsed_options.get(field)
         if isinstance(value, str) and value.strip():
-            safe_filter[field] = value.strip()
+            safe_options[field] = value.strip()
 
-    age_gt = parsed_filter.get("age_gt")
+    # Validate age conditions.
+    age_conditions = {}
+
+    age_gt = parsed_options.get("age_gt")
     if isinstance(age_gt, int) and not isinstance(age_gt, bool):
-        safe_filter["age"] = {"$gt": age_gt}
+        age_conditions["$gt"] = age_gt
 
-    return safe_filter
+    age_lt = parsed_options.get("age_lt")
+    if isinstance(age_lt, int) and not isinstance(age_lt, bool):
+        age_conditions["$lt"] = age_lt
+
+    if age_conditions:
+        safe_options["age"] = age_conditions
+
+    # Allow sorting only by age, with an approved direction.
+    sort_by = parsed_options.get("sort_by")
+    sort_order = parsed_options.get("sort_order")
+
+    if sort_by == "age":
+        safe_options["sort_by"] = "age"
+
+        if sort_order in ("asc", "desc"):
+            safe_options["sort_order"] = sort_order
+        else:
+            safe_options["sort_order"] = "asc"
+
+    # Validate that the requested limit is a positive integer.
+    limit = parsed_options.get("limit")
+    if isinstance(limit, int) and not isinstance(limit, bool) and limit > 0:
+        safe_options["limit"] = limit
+
+    return safe_options
 
 
-try:
-    print("Ask questions about the trainees.")
-    print("Type 'exit' to quit.")
+# -----------------------------
+# Search MongoDB
+# -----------------------------
 
-    while True:
-        question = input("\nYou: ").strip()
+def search_trainees(options):
+    """Search trainee records using validated options."""
+    search_filter = {
+        field: options[field]
+        for field in ("name", "course", "age")
+        if field in options
+    }
 
-        if question.lower() in ["exit", "quit"]:
-            print("Chatbot: Goodbye!")
-            break
+    cursor = trainees.find(search_filter, {"_id": 0})
 
-        if not question:
-            print("Chatbot: Please enter a question.")
-            continue
+    if options.get("sort_by") == "age":
+        direction = 1 if options.get("sort_order", "asc") == "asc" else -1
+        cursor = cursor.sort("age", direction)
 
-        search_filter = get_search_filter(question)
-        if not search_filter:
-            print("Chatbot: Please specify a trainee name or course.")
-            continue
+    limit = options.get("limit")
+    if limit:
+        cursor = cursor.limit(limit)
 
-        matching_records = list(trainees.find(search_filter, {"_id": 0}))
+    return list(cursor)
 
-        if not matching_records:
-            print("Chatbot: I couldn't find matching trainee records.")
-            continue
 
-        mongo_data = json.dumps(matching_records, default=str)
+# -----------------------------
+# Generate answer with Groq
+# -----------------------------
 
-        response = llm.chat.completions.create(
-            model="openai/gpt-oss-120b",
-            messages=[
-                {
-                    "role": "system",
-                    "content": (
-                        "Answer using only the provided MongoDB records. "
-                        "If the records do not contain the answer, say so. "
-                        "Respond in simple natural language."
-                    ),
-                },
-                {
-                    "role": "user",
-                    "content": f"Records:\n{mongo_data}\n\nQuestion: {question}",
-                },
-            ],
-        )
+def generate_answer(question, matching_records):
+    """Generate a response using only the matching trainee records."""
+    mongo_data = json.dumps(matching_records, default=str)
 
-        print(f"\nChatbot: {response.choices[0].message.content}")
+    response = llm.chat.completions.create(
+        model="openai/gpt-oss-120b",
+        messages=[
+            {
+                "role": "system",
+                "content": (
+                    "Answer the user's question using only the trainee "
+                    "records provided. Do not invent or assume details. "
+                    "If the records do not contain the answer, say so."
+                ),
+            },
+            {
+                "role": "user",
+                "content": (
+                    f"Question: {question}\n\n"
+                    f"Trainee records: {mongo_data}"
+                ),
+            },
+        ],
+    )
 
-finally:
-    mongo.close()
-  
+    return response.choices[0].message.content
+
+
+# -----------------------------
+# Run the chatbot in the terminal
+# -----------------------------
+
+def main():
+    """Run the chatbot in the terminal."""
+    try:
+        print("Ask questions about the trainees.")
+        print("Type 'exit' to quit.")
+
+        while True:
+            question = input("\nYou: ").strip()
+
+            if question.lower() in ["exit", "quit"]:
+                print("Chatbot: Goodbye!")
+                break
+
+            if not question:
+                print("Chatbot: Please enter a question.")
+                continue
+
+            options = get_search_options(question)
+
+            if not any(
+                field in options
+                for field in ("name", "course", "age", "sort_by", "limit")
+            ):
+                print(
+                    "Chatbot: Please specify a trainee name, course, age condition, "
+                    "or sorting request."
+                )
+                continue
+
+            matching_records = search_trainees(options)
+
+            if not matching_records:
+                print("Chatbot: I couldn't find matching trainee records.")
+                continue
+
+            answer = generate_answer(question, matching_records)
+            print(f"Chatbot: {answer}")
+
+    finally:
+        mongo.close()
+
+
+if __name__ == "__main__":
+    main()

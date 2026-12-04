@@ -1,3 +1,5 @@
 pymongo
 groq
 python-dotenv
+fastapi
+uvicorn
