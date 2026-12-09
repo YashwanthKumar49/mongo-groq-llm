@@ -167,6 +167,32 @@ def generate_answer(question, matching_records):
 
 
 # -----------------------------
+# Process one chatbot question
+# -----------------------------
+
+def process_question(question):
+    """Process one question and return the chatbot's answer."""
+    options = get_search_options(question)
+
+    # Make sure the question includes a supported search request.
+    if not any(
+        field in options
+        for field in ("name", "course", "age", "sort_by", "limit")
+    ):
+        return (
+            "Please specify a trainee name, course, age condition, "
+            "or sorting request."
+        )
+
+    matching_records = search_trainees(options)
+
+    if not matching_records:
+        return "I couldn't find matching trainee records."
+
+    return generate_answer(question, matching_records)
+
+
+# -----------------------------
 # Run the chatbot in the terminal
 # -----------------------------
 
@@ -187,25 +213,7 @@ def main():
                 print("Chatbot: Please enter a question.")
                 continue
 
-            options = get_search_options(question)
-
-            if not any(
-                field in options
-                for field in ("name", "course", "age", "sort_by", "limit")
-            ):
-                print(
-                    "Chatbot: Please specify a trainee name, course, age condition, "
-                    "or sorting request."
-                )
-                continue
-
-            matching_records = search_trainees(options)
-
-            if not matching_records:
-                print("Chatbot: I couldn't find matching trainee records.")
-                continue
-
-            answer = generate_answer(question, matching_records)
+            answer = process_question(question)
             print(f"Chatbot: {answer}")
 
     finally:
