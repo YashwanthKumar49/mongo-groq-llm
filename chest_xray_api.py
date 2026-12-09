@@ -4,6 +4,8 @@ from uuid import uuid4
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from pymongo import MongoClient
 
+from vision import describe_image
+
 app = FastAPI(title="Chest X-ray Demo API")
 
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
@@ -12,7 +14,7 @@ ALLOWED_TYPES = {
     "image/png": ".png",
 }
 
-UPLOAD_DIR = Path("uploads")
+UPLOAD_DIR = Path(__file__).resolve().parent / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
 
 mongo = MongoClient("mongodb://localhost:27017/")
@@ -71,9 +73,55 @@ async def upload_xray(file: UploadFile = File(...)):
         )
 
     return {
-        "message": "Image saved. Analysis is not implemented yet.",
+        "message": "Image uploaded. Call the analyze endpoint to generate an AI description.",
         "upload_id": upload_id,
         "filename": saved_filename,
         "content_type": file.content_type,
         "size_bytes": len(image_bytes),
+    }
+
+
+@app.post("/analyze/{upload_id}")
+def analyze_xray(upload_id: str):
+    record = xray_uploads.find_one(
+        {"upload_id": upload_id},
+        {"_id": 0},
+    )
+
+    if not record:
+        raise HTTPException(status_code=404, detail="Upload ID not found.")
+
+    image_path = UPLOAD_DIR / record["filename"]
+
+    if not image_path.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail="The uploaded image file is missing.",
+        )
+
+    try:
+        description = describe_image(image_path)
+    except Exception:
+        raise HTTPException(
+            status_code=502,
+            detail="The vision model could not process this image.",
+        )
+
+    xray_uploads.update_one(
+        {"upload_id": upload_id},
+        {
+            "$set": {
+                "status": "description_generated",
+                "description": description,
+            }
+        },
+    )
+
+    return {
+        "upload_id": upload_id,
+        "description": description,
+        "notice": (
+            "AI-generated visual description only; not verified, "
+            "not a clinical assessment, and not medical advice."
+        ),
     }
