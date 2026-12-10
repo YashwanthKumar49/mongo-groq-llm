@@ -1,3 +1,4 @@
+
 from pathlib import Path
 from uuid import uuid4
 
@@ -5,123 +6,221 @@ from fastapi import FastAPI, File, HTTPException, UploadFile
 from pymongo import MongoClient
 
 from vision import describe_image
+from fastapi.middleware.cors import CORSMiddleware
 
-app = FastAPI(title="Chest X-ray Demo API")
+# --------------------------------------------------
+# 1. Application configuration
+# --------------------------------------------------
+
+app = FastAPI(
+    title="Chest X-ray GenAI API",
+    description="Educational, non-diagnostic chest X-ray image analysis API",
+    version="1.0.0"
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:3000",
+        "http://127.0.0.1:3000"
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+BASE_DIR = Path(__file__).resolve().parent
+UPLOAD_DIR = BASE_DIR / "uploads"
+
+UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
-ALLOWED_TYPES = {
+
+ALLOWED_CONTENT_TYPES = {
     "image/jpeg": ".jpg",
-    "image/png": ".png",
+    "image/png": ".png"
 }
 
-UPLOAD_DIR = Path(__file__).resolve().parent / "uploads"
-UPLOAD_DIR.mkdir(exist_ok=True)
 
-mongo = MongoClient("mongodb://localhost:27017/")
-db = mongo["training_center"]
+# --------------------------------------------------
+# 2. MongoDB connection
+# --------------------------------------------------
+
+client = MongoClient("mongodb://localhost:27017/")
+
+db = client["training_center"]
+
 xray_uploads = db["chest_xray_uploads"]
 
 
+# --------------------------------------------------
+# 3. Health check endpoint
+# --------------------------------------------------
+
 @app.get("/health")
-def health():
-    return {"status": "ok"}
-
-
-@app.post("/upload-xray")
-async def upload_xray(file: UploadFile = File(...)):
-    extension = ALLOWED_TYPES.get(file.content_type)
-
-    if not extension:
-        raise HTTPException(
-            status_code=415,
-            detail="Upload a JPEG or PNG image.",
-        )
-
-    image_bytes = await file.read(MAX_FILE_SIZE + 1)
-
-    if not image_bytes:
-        raise HTTPException(status_code=400, detail="The uploaded file is empty.")
-
-    if len(image_bytes) > MAX_FILE_SIZE:
-        raise HTTPException(
-            status_code=413,
-            detail="The image must be 10 MB or smaller.",
-        )
-
-    upload_id = str(uuid4())
-    saved_filename = f"{upload_id}{extension}"
-    saved_path = UPLOAD_DIR / saved_filename
-
-    try:
-        saved_path.write_bytes(image_bytes)
-
-        record = {
-            "upload_id": upload_id,
-            "filename": saved_filename,
-            "original_filename": file.filename,
-            "content_type": file.content_type,
-            "size_bytes": len(image_bytes),
-            "status": "uploaded",
-        }
-        xray_uploads.insert_one(record)
-
-    except Exception:
-        saved_path.unlink(missing_ok=True)
-        raise HTTPException(
-            status_code=500,
-            detail="Could not save the image and its metadata.",
-        )
-
+def health_check():
     return {
-        "message": "Image uploaded. Call the analyze endpoint to generate an AI description.",
-        "upload_id": upload_id,
-        "filename": saved_filename,
-        "content_type": file.content_type,
-        "size_bytes": len(image_bytes),
+        "status": "healthy",
+        "message": "Chest X-ray GenAI API is running"
     }
 
 
+# --------------------------------------------------
+# 4. Upload X-ray image endpoint
+# --------------------------------------------------
+
+@app.post("/upload-xray")
+async def upload_xray(file: UploadFile = File(...)):
+
+    # Validate image type
+    if file.content_type not in ALLOWED_CONTENT_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail="Only JPEG and PNG images are supported"
+        )
+
+    # Read uploaded image
+    image_data = await file.read()
+
+    # Validate file size
+    if len(image_data) > MAX_FILE_SIZE:
+        raise HTTPException(
+            status_code=400,
+            detail="File size must not exceed 10 MB"
+        )
+
+    if not image_data:
+        raise HTTPException(
+            status_code=400,
+            detail="Uploaded file is empty"
+        )
+
+    # Generate unique ID and filename
+    upload_id = str(uuid4())
+
+    extension = ALLOWED_CONTENT_TYPES[file.content_type]
+
+    stored_filename = f"{upload_id}{extension}"
+
+    image_path = UPLOAD_DIR / stored_filename
+
+    # Save image locally
+    try:
+        image_path.write_bytes(image_data)
+    except OSError as error:
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to save uploaded image"
+        ) from error
+
+    # Store metadata in MongoDB
+    record = {
+        "upload_id": upload_id,
+        "original_filename": file.filename,
+        "stored_filename": stored_filename,
+        "content_type": file.content_type,
+        "file_size": len(image_data),
+        "status": "uploaded"
+    }
+
+    try:
+        xray_uploads.insert_one(record)
+    except Exception as error:
+        image_path.unlink(missing_ok=True)
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to save image metadata in MongoDB"
+        ) from error
+
+    return {
+        "upload_id": upload_id,
+        "filename": file.filename,
+        "status": "uploaded",
+        "message": (
+            "Image uploaded. Call the analyze endpoint "
+            "to generate an AI description."
+        )
+    }
+
+
+# --------------------------------------------------
+# 5. Analyze X-ray image using Groq Vision Model
+# --------------------------------------------------
+
 @app.post("/analyze/{upload_id}")
 def analyze_xray(upload_id: str):
+
+    # Find uploaded image record
     record = xray_uploads.find_one(
-        {"upload_id": upload_id},
-        {"_id": 0},
+        {"upload_id": upload_id}
     )
 
-    if not record:
-        raise HTTPException(status_code=404, detail="Upload ID not found.")
+    if record is None:
+        raise HTTPException(
+            status_code=404,
+            detail="X-ray upload not found"
+        )
 
-    image_path = UPLOAD_DIR / record["filename"]
+    # Locate image in uploads directory
+    image_path = UPLOAD_DIR / record["stored_filename"]
 
     if not image_path.is_file():
         raise HTTPException(
             status_code=404,
-            detail="The uploaded image file is missing.",
+            detail="Uploaded image file not found"
         )
 
+    # Generate AI description
     try:
         description = describe_image(image_path)
-    except Exception:
+
+    except Exception as error:
         raise HTTPException(
             status_code=502,
-            detail="The vision model could not process this image.",
-        )
+            detail="AI image analysis failed"
+        ) from error
 
+    # Save generated description in MongoDB
     xray_uploads.update_one(
         {"upload_id": upload_id},
         {
             "$set": {
                 "status": "description_generated",
-                "description": description,
+                "description": description
             }
-        },
+        }
     )
 
     return {
         "upload_id": upload_id,
+        "status": "description_generated",
         "description": description,
-        "notice": (
-            "AI-generated visual description only; not verified, "
-            "not a clinical assessment, and not medical advice."
-        ),
+        "disclaimer": (
+            "Educational demonstration only. "
+            "This AI-generated description is not a "
+            "medical diagnosis or clinical assessment."
+        )
     }
+
+
+# --------------------------------------------------
+# 6. Retrieve previously generated analysis
+# --------------------------------------------------
+
+@app.get("/analysis/{upload_id}")
+def get_analysis(upload_id: str):
+
+    # Retrieve existing record from MongoDB
+    record = xray_uploads.find_one(
+        {"upload_id": upload_id},
+        {"_id": 0}
+    )
+
+    if record is None:
+        raise HTTPException(
+            status_code=404,
+            detail="X-ray upload not found"
+        )
+
+    # Return saved metadata and description
+    return record
