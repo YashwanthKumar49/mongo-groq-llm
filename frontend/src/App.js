@@ -1,15 +1,15 @@
 
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import "./App.css";
 
 import {
   uploadXray,
   analyzeXray,
   getAnalysis,
+  getAllAnalyses,
 } from "./services/api";
 
 // Convert API errors into readable text.
-// FastAPI validation errors can be arrays of objects.
 const getErrorMessage = (err, fallback) => {
   const detail = err.response?.data?.detail;
 
@@ -43,10 +43,42 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
+  // History retrieved from MongoDB
   const [history, setHistory] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(true);
 
   // ----------------------------------
-  // 1. Select and validate X-ray image
+  // 1. Fetch history from MongoDB
+  // ----------------------------------
+
+  const fetchHistory = async () => {
+    try {
+      setHistoryLoading(true);
+
+      const response = await getAllAnalyses();
+
+      setHistory(response.analyses || []);
+    } catch (err) {
+      console.error("History loading error:", err);
+
+      setError(
+        getErrorMessage(
+          err,
+          "Unable to load analysis history."
+        )
+      );
+    } finally {
+      setHistoryLoading(false);
+    }
+  };
+
+  // Automatically load history when dashboard opens
+  useEffect(() => {
+    fetchHistory();
+  }, []);
+
+  // ----------------------------------
+  // 2. Select and validate X-ray image
   // ----------------------------------
 
   const handleFileChange = (event) => {
@@ -81,7 +113,7 @@ function App() {
   };
 
   // ----------------------------------
-  // 2. Upload and analyze X-ray image
+  // 3. Upload and analyze X-ray image
   // ----------------------------------
 
   const handleAnalyze = async () => {
@@ -101,7 +133,9 @@ function App() {
       const id = uploadResponse.upload_id;
 
       if (!id) {
-        throw new Error("Upload succeeded but no upload ID was returned.");
+        throw new Error(
+          "Upload succeeded but no upload ID was returned."
+        );
       }
 
       setUploadId(id);
@@ -110,22 +144,15 @@ function App() {
       const analysisResponse = await analyzeXray(id);
 
       if (!analysisResponse.description) {
-        throw new Error("The AI model did not return a description.");
+        throw new Error(
+          "The AI model did not return a description."
+        );
       }
 
       setDescription(analysisResponse.description);
 
-      // STEP 3: Add result to frontend session history
-      setHistory((previousHistory) => [
-        {
-          upload_id: id,
-          filename: selectedFile.name,
-          status: analysisResponse.status,
-        },
-        ...previousHistory.filter(
-          (item) => item.upload_id !== id
-        ),
-      ]);
+      // STEP 3: Refresh history from MongoDB
+      await fetchHistory();
 
     } catch (err) {
       console.error(
@@ -139,14 +166,13 @@ function App() {
           "Something went wrong during image analysis."
         )
       );
-
     } finally {
       setLoading(false);
     }
   };
 
   // ----------------------------------
-  // 3. Retrieve previously saved analysis
+  // 4. Retrieve previously saved analysis
   // ----------------------------------
 
   const handleRetrieveAnalysis = async (id) => {
@@ -162,6 +188,16 @@ function App() {
         response.description || "No description available."
       );
 
+      // Clear the current image preview because
+      // this action retrieves the saved description,
+      // not the original image file.
+      if (preview) {
+        URL.revokeObjectURL(preview);
+      }
+
+      setPreview(null);
+      setSelectedFile(null);
+
     } catch (err) {
       console.error(
         "Retrieval error:",
@@ -174,14 +210,13 @@ function App() {
           "Unable to retrieve the saved analysis."
         )
       );
-
     } finally {
       setLoading(false);
     }
   };
 
   // ----------------------------------
-  // 4. Render application
+  // 5. Render application
   // ----------------------------------
 
   return (
@@ -439,7 +474,7 @@ function App() {
 
 
         {/* --------------------------------
-            Analysis History
+            Persistent Analysis History
         -------------------------------- */}
 
         <section className="panel history-panel">
@@ -448,7 +483,7 @@ function App() {
 
             <div>
               <h3>Analysis History</h3>
-              <p>Previously analyzed images in this session.</p>
+              <p>Previously analyzed images stored in MongoDB.</p>
             </div>
 
             <span className="step-number">03</span>
@@ -456,7 +491,13 @@ function App() {
           </div>
 
 
-          {history.length === 0 ? (
+          {historyLoading ? (
+
+            <div className="empty-history">
+              Loading analysis history...
+            </div>
+
+          ) : history.length === 0 ? (
 
             <div className="empty-history">
               No analysis history available yet.
@@ -473,11 +514,16 @@ function App() {
 
                 <div>
 
-                  <strong>{item.filename}</strong>
+                  <strong>
+                    {item.original_filename ||
+                      item.filename ||
+                      item.stored_filename ||
+                      "Uploaded X-ray"}
+                  </strong>
 
                   <p>{item.upload_id}</p>
 
-                  <span>{item.status}</span>
+                  <span>{item.status || "uploaded"}</span>
 
                 </div>
 

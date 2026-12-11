@@ -24,11 +24,28 @@ export const analyzeXray = async (uploadId) => {
   return response.data;
 };
 
-// Retrieve previous analysis
+// Retrieve one previous analysis
 export const getAnalysis = async (uploadId) => {
   const response = await API.get(`/analysis/${uploadId}`);
 
   return response.data;
 };
 
+// Retrieve all analyses from MongoDB
+export const getAllAnalyses = async () => {
+  const response = await API.get("/analyses");
+
+  return response.data;
+};
+
+// Retrieve original X-ray image
+export const getXrayImage = async (uploadId) => {
+  const response = await API.get(`/image/${uploadId}`, {
+    responseType: "blob",
+  });
+
+  return response.data;
+};
+
+// Export API instance
 export default API;

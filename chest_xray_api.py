@@ -3,6 +3,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi.responses import FileResponse
 from pymongo import MongoClient
 
 from vision import describe_image
@@ -224,3 +225,72 @@ def get_analysis(upload_id: str):
 
     # Return saved metadata and description
     return record
+@app.get("/analyses")
+def get_all_analyses():
+
+    # Retrieve all X-ray records from MongoDB
+    records = list(
+        xray_uploads.find(
+            {},
+            {"_id": 0}
+        ).sort("uploaded_at", -1)
+    )
+
+    return {
+        "total": len(records),
+        "analyses": records
+    }
+
+# --------------------------------------------------
+# 8. Retrieve original X-ray image
+# --------------------------------------------------
+
+@app.get("/image/{upload_id}")
+def get_xray_image(upload_id: str):
+
+    # Find the image record in MongoDB
+    record = xray_uploads.find_one(
+        {"upload_id": upload_id},
+        {"_id": 0}
+    )
+
+    if record is None:
+        raise HTTPException(
+            status_code=404,
+            detail="X-ray upload not found"
+        )
+
+    # Support both old and new MongoDB records
+    stored_filename = (
+        record.get("stored_filename")
+        or record.get("filename")
+    )
+
+    if not stored_filename:
+        raise HTTPException(
+            status_code=404,
+            detail="Image filename not found"
+        )
+
+    # Resolve image path safely
+    image_path = (UPLOAD_DIR / stored_filename).resolve()
+
+    if image_path.parent != UPLOAD_DIR.resolve():
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid image filename"
+        )
+
+    # Check whether image exists
+    if not image_path.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail="Original X-ray image not found on server"
+        )
+
+    # Return original image
+    return FileResponse(
+        path=image_path,
+        media_type=record.get("content_type", "image/jpeg"),
+        filename=stored_filename
+    )
