@@ -1,6 +1,7 @@
 
 from pathlib import Path
 from uuid import uuid4
+from datetime import datetime, timezone
 
 from fastapi import FastAPI, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -120,7 +121,8 @@ async def upload_xray(file: UploadFile = File(...)):
         "stored_filename": stored_filename,
         "content_type": file.content_type,
         "file_size": len(image_data),
-        "status": "uploaded"
+        "status": "uploaded",
+        "uploaded_at": datetime.now(timezone.utc)
     }
 
     try:

@@ -411,3 +411,142 @@ body {
     align-items: stretch;
   }
 }
+
+/* ----------------------------------
+   Analysis History Improvements
+---------------------------------- */
+
+.history-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 15px;
+  margin-bottom: 18px;
+}
+
+.history-heading h3 {
+  margin-bottom: 5px;
+}
+
+.history-heading p {
+  color: #8492a6;
+  font-size: 13px;
+}
+
+.history-actions {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+}
+
+.refresh-button {
+  border: 1px solid #1769aa;
+  background: white;
+  color: #1769aa;
+  padding: 10px 15px;
+  border-radius: 7px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.refresh-button:hover {
+  background: #eff6ff;
+}
+
+.refresh-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.history-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 18px;
+  padding: 15px;
+  margin-top: 12px;
+  border: 1px solid #e6ebf2;
+  border-radius: 9px;
+  background: white;
+}
+
+.history-thumbnail {
+  width: 90px;
+  height: 90px;
+  object-fit: contain;
+  background: #f1f5f9;
+  border-radius: 7px;
+  border: 1px solid #e6ebf2;
+  flex-shrink: 0;
+}
+
+.history-thumbnail-placeholder {
+  width: 90px;
+  height: 90px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  background: #f1f5f9;
+  color: #8492a6;
+  border-radius: 7px;
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.history-details {
+  flex: 1;
+  min-width: 0;
+}
+
+.history-details strong {
+  display: block;
+  color: #263445;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.history-id,
+.history-date {
+  color: #8492a6;
+  font-size: 11px;
+  margin-top: 7px;
+  overflow-wrap: anywhere;
+}
+
+.history-details span {
+  display: inline-block;
+  color: #16804a;
+  font-size: 11px;
+  margin-top: 7px;
+}
+
+.history-button {
+  flex-shrink: 0;
+}
+
+@media (max-width: 750px) {
+  .history-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .history-actions {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .history-item {
+    flex-wrap: wrap;
+  }
+
+  .history-thumbnail,
+  .history-thumbnail-placeholder {
+    width: 75px;
+    height: 75px;
+  }
+
+  .history-button {
+    width: 100%;
+  }
+}

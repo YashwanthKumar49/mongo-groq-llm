@@ -7,9 +7,13 @@ import {
   analyzeXray,
   getAnalysis,
   getAllAnalyses,
+  getXrayImage,
 } from "./services/api";
 
-// Convert API errors into readable text.
+// ----------------------------------
+// Convert API errors into readable text
+// ----------------------------------
+
 const getErrorMessage = (err, fallback) => {
   const detail = err.response?.data?.detail;
 
@@ -32,6 +36,94 @@ const getErrorMessage = (err, fallback) => {
 
   return err.message || fallback;
 };
+
+// ----------------------------------
+// Format MongoDB upload timestamps
+// ----------------------------------
+
+const formatUploadDate = (value) => {
+  if (!value) return "Date unavailable";
+
+  const date = new Date(value);
+
+  if (Number.isNaN(date.getTime())) {
+    return "Date unavailable";
+  }
+
+  return date.toLocaleString("en-IN", {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+};
+
+// ----------------------------------
+// History thumbnail component
+// ----------------------------------
+
+function HistoryThumbnail({ uploadId }) {
+  const [imageUrl, setImageUrl] = useState("");
+  const [imageError, setImageError] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    let objectUrl = null;
+
+    const loadThumbnail = async () => {
+      try {
+        const imageBlob = await getXrayImage(uploadId);
+
+        if (cancelled) return;
+
+        objectUrl = URL.createObjectURL(imageBlob);
+        setImageUrl(objectUrl);
+      } catch (err) {
+        console.error("Thumbnail loading error:", uploadId, err);
+
+        if (!cancelled) {
+          setImageError(true);
+        }
+      }
+    };
+
+    loadThumbnail();
+
+    return () => {
+      cancelled = true;
+
+      if (objectUrl) {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+  }, [uploadId]);
+
+  if (imageError) {
+    return (
+      <div className="history-thumbnail-placeholder">
+        No image
+      </div>
+    );
+  }
+
+  if (!imageUrl) {
+    return (
+      <div className="history-thumbnail-placeholder">
+        Loading...
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={imageUrl}
+      alt="Chest X-ray thumbnail"
+      className="history-thumbnail"
+    />
+  );
+}
+
+// ----------------------------------
+// Main application
+// ----------------------------------
 
 function App() {
   const [selectedFile, setSelectedFile] = useState(null);
@@ -62,10 +154,7 @@ function App() {
       console.error("History loading error:", err);
 
       setError(
-        getErrorMessage(
-          err,
-          "Unable to load analysis history."
-        )
+        getErrorMessage(err, "Unable to load analysis history.")
       );
     } finally {
       setHistoryLoading(false);
@@ -176,10 +265,13 @@ function App() {
   // ----------------------------------
 
   const handleRetrieveAnalysis = async (id) => {
+    let newImageUrl = null;
+
     try {
       setLoading(true);
       setError("");
 
+      // STEP 1: Retrieve saved AI description
       const response = await getAnalysis(id);
 
       setUploadId(id);
@@ -188,17 +280,26 @@ function App() {
         response.description || "No description available."
       );
 
-      // Clear the current image preview because
-      // this action retrieves the saved description,
-      // not the original image file.
+      // STEP 2: Retrieve original X-ray image
+      const imageBlob = await getXrayImage(id);
+
+      // STEP 3: Create browser preview URL
+      newImageUrl = URL.createObjectURL(imageBlob);
+
+      // STEP 4: Release previous preview URL
       if (preview) {
         URL.revokeObjectURL(preview);
       }
 
-      setPreview(null);
+      // STEP 5: Display retrieved image
+      setPreview(newImageUrl);
       setSelectedFile(null);
 
     } catch (err) {
+      if (newImageUrl) {
+        URL.revokeObjectURL(newImageUrl);
+      }
+
       console.error(
         "Retrieval error:",
         err.response?.data || err
@@ -207,7 +308,7 @@ function App() {
       setError(
         getErrorMessage(
           err,
-          "Unable to retrieve the saved analysis."
+          "Unable to retrieve the saved analysis or image."
         )
       );
     } finally {
@@ -244,7 +345,6 @@ function App() {
 
       </header>
 
-
       <main className="main-container">
 
         {/* Welcome section */}
@@ -264,12 +364,9 @@ function App() {
 
         </section>
 
-
         <section className="dashboard-grid">
 
-          {/* --------------------------------
-              Upload panel
-          -------------------------------- */}
+          {/* Upload panel */}
 
           <div className="panel upload-panel">
 
@@ -283,7 +380,6 @@ function App() {
               <span className="step-number">01</span>
 
             </div>
-
 
             {/* File selection */}
 
@@ -307,11 +403,9 @@ function App() {
 
             </label>
 
-
             {/* Selected filename */}
 
             {selectedFile && (
-
               <div className="selected-file">
 
                 <span>Selected image</span>
@@ -319,9 +413,7 @@ function App() {
                 <strong>{selectedFile.name}</strong>
 
               </div>
-
             )}
-
 
             {/* Image preview */}
 
@@ -330,23 +422,18 @@ function App() {
               <h4>Image Preview</h4>
 
               {preview ? (
-
                 <img
                   src={preview}
                   alt="Selected chest X-ray"
                   className="xray-preview"
                 />
-
               ) : (
-
                 <div className="empty-preview">
                   Your uploaded image will appear here.
                 </div>
-
               )}
 
             </div>
-
 
             {/* Analyze button */}
 
@@ -355,29 +442,20 @@ function App() {
               onClick={handleAnalyze}
               disabled={!selectedFile || loading}
             >
-
-              {loading
-                ? "Processing..."
-                : "Analyze Image"}
-
+              {loading ? "Processing..." : "Analyze Image"}
             </button>
-
 
             {/* Error message */}
 
             {error && (
-
               <div className="error-message" role="alert">
                 {error}
               </div>
-
             )}
-
 
             {/* Upload ID */}
 
             {uploadId && (
-
               <div className="selected-file">
 
                 <span>Upload ID</span>
@@ -385,15 +463,11 @@ function App() {
                 <strong>{uploadId}</strong>
 
               </div>
-
             )}
 
           </div>
 
-
-          {/* --------------------------------
-              AI Description panel
-          -------------------------------- */}
+          {/* AI Description panel */}
 
           <div className="panel results-panel">
 
@@ -407,7 +481,6 @@ function App() {
               <span className="step-number">02</span>
 
             </div>
-
 
             {loading ? (
 
@@ -453,7 +526,6 @@ function App() {
 
             )}
 
-
             {/* Educational disclaimer */}
 
             <div className="disclaimer">
@@ -472,24 +544,34 @@ function App() {
 
         </section>
 
-
-        {/* --------------------------------
-            Persistent Analysis History
-        -------------------------------- */}
+        {/* Persistent Analysis History */}
 
         <section className="panel history-panel">
 
-          <div className="panel-heading">
+          <div className="history-heading">
 
             <div>
               <h3>Analysis History</h3>
-              <p>Previously analyzed images stored in MongoDB.</p>
+              <p>
+                Previously analyzed images stored in MongoDB.
+              </p>
             </div>
 
-            <span className="step-number">03</span>
+            <div className="history-actions">
+
+              <span className="step-number">03</span>
+
+              <button
+                className="refresh-button"
+                onClick={fetchHistory}
+                disabled={historyLoading}
+              >
+                {historyLoading ? "Refreshing..." : "↻ Refresh History"}
+              </button>
+
+            </div>
 
           </div>
-
 
           {historyLoading ? (
 
@@ -512,7 +594,13 @@ function App() {
                 key={item.upload_id}
               >
 
-                <div>
+                {/* Original X-ray thumbnail */}
+
+                <HistoryThumbnail uploadId={item.upload_id} />
+
+                {/* Upload details */}
+
+                <div className="history-details">
 
                   <strong>
                     {item.original_filename ||
@@ -521,12 +609,21 @@ function App() {
                       "Uploaded X-ray"}
                   </strong>
 
-                  <p>{item.upload_id}</p>
+                  <p className="history-id">
+                    Upload ID: {item.upload_id}
+                  </p>
 
-                  <span>{item.status || "uploaded"}</span>
+                  <p className="history-date">
+                    Uploaded: {formatUploadDate(item.uploaded_at)}
+                  </p>
+
+                  <span>
+                    {item.status || "uploaded"}
+                  </span>
 
                 </div>
 
+                {/* Retrieve saved analysis */}
 
                 <button
                   className="history-button"
@@ -547,7 +644,6 @@ function App() {
         </section>
 
       </main>
-
 
       {/* Footer */}
 
