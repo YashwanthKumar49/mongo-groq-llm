@@ -5,7 +5,7 @@ from uuid import uuid4
 
 from dotenv import load_dotenv
 from fastapi import Depends, HTTPException, status
-from fastapi.security import OAuth2PasswordBearer
+from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import JWTError, jwt
 from passlib.context import CryptContext
 from pymongo import MongoClient
@@ -92,17 +92,14 @@ def create_access_token(data: dict) -> str:
 # 5. OAuth2 token configuration
 # ----------------------------------------
 
-oauth2_scheme = OAuth2PasswordBearer(
-    tokenUrl="/auth/login"
-)
-
+bearer_scheme = HTTPBearer()
 
 # ----------------------------------------
 # 6. Authenticate JWT and identify user
 # ----------------------------------------
 
 def get_current_user(
-    token: str = Depends(oauth2_scheme)
+    credentials: HTTPAuthorizationCredentials = Depends(bearer_scheme)
 ):
     """Validate JWT and return the authenticated user."""
 
@@ -113,6 +110,8 @@ def get_current_user(
     )
 
     try:
+        token = credentials.credentials
+
         payload = jwt.decode(
             token,
             SECRET_KEY,
