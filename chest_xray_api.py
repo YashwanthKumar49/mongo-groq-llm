@@ -185,11 +185,17 @@ async def upload_xray(
 # --------------------------------------------------
 
 @app.post("/analyze/{upload_id}")
-def analyze_xray(upload_id: str):
+def analyze_xray(
+    upload_id: str,
+    current_user: dict = Depends(get_current_user)
+):
 
     # Find uploaded image record
     record = xray_uploads.find_one(
-        {"upload_id": upload_id}
+        {
+            "upload_id": upload_id,
+            "user_id": current_user["user_id"]
+        }
     )
 
     if record is None:
@@ -197,7 +203,6 @@ def analyze_xray(upload_id: str):
             status_code=404,
             detail="X-ray upload not found"
         )
-
     # Locate image in uploads directory
     image_path = UPLOAD_DIR / record["stored_filename"]
 
@@ -245,13 +250,19 @@ def analyze_xray(upload_id: str):
 # --------------------------------------------------
 
 @app.get("/analysis/{upload_id}")
-def get_analysis(upload_id: str):
+def get_analysis(
+    upload_id: str,
+    current_user: dict = Depends(get_current_user)
+):
 
     # Retrieve existing record from MongoDB
     record = xray_uploads.find_one(
-        {"upload_id": upload_id},
-        {"_id": 0}
-    )
+    {
+        "upload_id": upload_id,
+        "user_id": current_user["user_id"]
+    },
+    {"_id": 0}
+)
 
     if record is None:
         raise HTTPException(
@@ -262,15 +273,19 @@ def get_analysis(upload_id: str):
     # Return saved metadata and description
     return record
 @app.get("/analyses")
-def get_all_analyses():
+def get_all_analyses(
+    current_user: dict = Depends(get_current_user)
+):
 
     # Retrieve all X-ray records from MongoDB
     records = list(
-        xray_uploads.find(
-            {},
-            {"_id": 0}
-        ).sort("uploaded_at", -1)
-    )
+    xray_uploads.find(
+        {
+            "user_id": current_user["user_id"]
+        },
+        {"_id": 0}
+    ).sort("uploaded_at", -1)
+)
 
     return {
         "total": len(records),
@@ -282,13 +297,19 @@ def get_all_analyses():
 # --------------------------------------------------
 
 @app.get("/image/{upload_id}")
-def get_xray_image(upload_id: str):
+def get_xray_image(
+    upload_id: str,
+    current_user: dict = Depends(get_current_user)
+):
 
     # Find the image record in MongoDB
     record = xray_uploads.find_one(
-        {"upload_id": upload_id},
-        {"_id": 0}
-    )
+    {
+        "upload_id": upload_id,
+        "user_id": current_user["user_id"]
+    },
+    {"_id": 0}
+)
 
     if record is None:
         raise HTTPException(
