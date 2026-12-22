@@ -1,6 +1,7 @@
 
 import React, { useState, useEffect } from "react";
 import "./App.css";
+import Auth from "./Auth";
 
 import {
   uploadXray,
@@ -8,6 +9,9 @@ import {
   getAnalysis,
   getAllAnalyses,
   getXrayImage,
+  getCurrentUser,
+  getToken,
+  removeToken,
 } from "./services/api";
 
 // ----------------------------------
@@ -38,7 +42,7 @@ const getErrorMessage = (err, fallback) => {
 };
 
 // ----------------------------------
-// Format MongoDB upload timestamps
+// Format upload timestamps
 // ----------------------------------
 
 const formatUploadDate = (value) => {
@@ -121,11 +125,22 @@ function HistoryThumbnail({ uploadId }) {
   );
 }
 
-// ----------------------------------
-// Main application
-// ----------------------------------
+// ==================================
+// MAIN APPLICATION
+// ==================================
 
 function App() {
+  // ----------------------------------
+  // Authentication state
+  // ----------------------------------
+
+  const [user, setUser] = useState(null);
+  const [authChecking, setAuthChecking] = useState(true);
+
+  // ----------------------------------
+  // X-ray application state
+  // ----------------------------------
+
   const [selectedFile, setSelectedFile] = useState(null);
   const [preview, setPreview] = useState(null);
 
@@ -135,12 +150,59 @@ function App() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  // History retrieved from MongoDB
+  // ----------------------------------
+  // Analysis history state
+  // ----------------------------------
+
   const [history, setHistory] = useState([]);
-  const [historyLoading, setHistoryLoading] = useState(true);
+  const [historyLoading, setHistoryLoading] = useState(false);
 
   // ----------------------------------
-  // 1. Fetch history from MongoDB
+  // Restore authenticated session
+  // ----------------------------------
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const restoreSession = async () => {
+      const token = getToken();
+
+      if (!token) {
+        if (!cancelled) {
+          setAuthChecking(false);
+        }
+        return;
+      }
+
+      try {
+        const response = await getCurrentUser();
+
+        if (!cancelled) {
+          setUser(response.user || response);
+        }
+      } catch (err) {
+        console.error("Session restoration failed:", err);
+
+        if (!cancelled) {
+          removeToken();
+          setUser(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setAuthChecking(false);
+        }
+      }
+    };
+
+    restoreSession();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // ----------------------------------
+  // Fetch user-specific history
   // ----------------------------------
 
   const fetchHistory = async () => {
@@ -161,13 +223,48 @@ function App() {
     }
   };
 
-  // Automatically load history when dashboard opens
+  // Load history only after authentication
   useEffect(() => {
-    fetchHistory();
-  }, []);
+    if (user) {
+      fetchHistory();
+    } else {
+      setHistory([]);
+      setHistoryLoading(false);
+    }
+  }, [user]);
 
   // ----------------------------------
-  // 2. Select and validate X-ray image
+  // Successful login
+  // ----------------------------------
+
+  const handleLogin = (loggedInUser) => {
+    setUser(loggedInUser);
+    setError("");
+  };
+
+  // ----------------------------------
+  // Logout
+  // ----------------------------------
+
+  const handleLogout = () => {
+    removeToken();
+
+    if (preview) {
+      URL.revokeObjectURL(preview);
+    }
+
+    setUser(null);
+    setSelectedFile(null);
+    setPreview(null);
+    setUploadId(null);
+    setDescription("");
+    setHistory([]);
+    setError("");
+    setLoading(false);
+  };
+
+  // ----------------------------------
+  // Select and validate X-ray image
   // ----------------------------------
 
   const handleFileChange = (event) => {
@@ -189,7 +286,6 @@ function App() {
       return;
     }
 
-    // Release previous preview URL
     if (preview) {
       URL.revokeObjectURL(preview);
     }
@@ -202,7 +298,7 @@ function App() {
   };
 
   // ----------------------------------
-  // 3. Upload and analyze X-ray image
+  // Upload and analyze X-ray image
   // ----------------------------------
 
   const handleAnalyze = async () => {
@@ -216,7 +312,7 @@ function App() {
       setError("");
       setDescription("");
 
-      // STEP 1: Upload image to FastAPI
+      // Step 1: Upload image to FastAPI
       const uploadResponse = await uploadXray(selectedFile);
 
       const id = uploadResponse.upload_id;
@@ -229,7 +325,7 @@ function App() {
 
       setUploadId(id);
 
-      // STEP 2: Generate AI description using Groq
+      // Step 2: Generate AI description using Groq
       const analysisResponse = await analyzeXray(id);
 
       if (!analysisResponse.description) {
@@ -240,9 +336,8 @@ function App() {
 
       setDescription(analysisResponse.description);
 
-      // STEP 3: Refresh history from MongoDB
+      // Step 3: Refresh MongoDB history
       await fetchHistory();
-
     } catch (err) {
       console.error(
         "Analysis error:",
@@ -261,7 +356,7 @@ function App() {
   };
 
   // ----------------------------------
-  // 4. Retrieve previously saved analysis
+  // Retrieve previously saved analysis
   // ----------------------------------
 
   const handleRetrieveAnalysis = async (id) => {
@@ -271,7 +366,7 @@ function App() {
       setLoading(true);
       setError("");
 
-      // STEP 1: Retrieve saved AI description
+      // Step 1: Retrieve saved description
       const response = await getAnalysis(id);
 
       setUploadId(id);
@@ -280,21 +375,20 @@ function App() {
         response.description || "No description available."
       );
 
-      // STEP 2: Retrieve original X-ray image
+      // Step 2: Retrieve original X-ray image
       const imageBlob = await getXrayImage(id);
 
-      // STEP 3: Create browser preview URL
+      // Step 3: Create browser preview URL
       newImageUrl = URL.createObjectURL(imageBlob);
 
-      // STEP 4: Release previous preview URL
+      // Step 4: Release previous preview URL
       if (preview) {
         URL.revokeObjectURL(preview);
       }
 
-      // STEP 5: Display retrieved image
+      // Step 5: Display retrieved image
       setPreview(newImageUrl);
       setSelectedFile(null);
-
     } catch (err) {
       if (newImageUrl) {
         URL.revokeObjectURL(newImageUrl);
@@ -316,9 +410,32 @@ function App() {
     }
   };
 
-  // ----------------------------------
-  // 5. Render application
-  // ----------------------------------
+  // ==================================
+  // RENDER: SESSION CHECK
+  // ==================================
+
+  if (authChecking) {
+    return (
+      <div className="auth-container">
+        <div className="auth-card">
+          <h2>Loading PulmoVision AI...</h2>
+          <p>Verifying your authentication session.</p>
+        </div>
+      </div>
+    );
+  }
+
+  // ==================================
+  // RENDER: LOGIN / REGISTRATION
+  // ==================================
+
+  if (!user) {
+    return <Auth onLogin={handleLogin} />;
+  }
+
+  // ==================================
+  // RENDER: AUTHENTICATED DASHBOARD
+  // ==================================
 
   return (
     <div className="app">
@@ -328,19 +445,34 @@ function App() {
       <header className="header">
 
         <div className="brand">
-
           <div className="brand-icon">✚</div>
 
           <div>
-            <h2>ChestX AI</h2>
+            <h2>PulmoVision AI</h2>
             <span>Educational Imaging Assistant</span>
           </div>
-
         </div>
 
         <div className="header-status">
           <span className="status-dot"></span>
           FastAPI integration enabled
+        </div>
+
+        <div className="user-session">
+
+          <div className="user-info">
+            <strong>{user.name}</strong>
+            <span>{user.email}</span>
+          </div>
+
+          <button
+            className="logout-button"
+            onClick={handleLogout}
+            disabled={loading}
+          >
+            Logout
+          </button>
+
         </div>
 
       </header>
@@ -552,8 +684,9 @@ function App() {
 
             <div>
               <h3>Analysis History</h3>
+
               <p>
-                Previously analyzed images stored in MongoDB.
+                Your previously uploaded images stored in MongoDB.
               </p>
             </div>
 
@@ -566,7 +699,9 @@ function App() {
                 onClick={fetchHistory}
                 disabled={historyLoading}
               >
-                {historyLoading ? "Refreshing..." : "↻ Refresh History"}
+                {historyLoading
+                  ? "Refreshing..."
+                  : "↻ Refresh History"}
               </button>
 
             </div>
@@ -648,7 +783,7 @@ function App() {
       {/* Footer */}
 
       <footer className="footer">
-        ChestX AI · Educational demonstration only
+        PulmoVision AI · Educational demonstration only
       </footer>
 
     </div>
