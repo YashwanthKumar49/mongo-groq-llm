@@ -1,6 +1,16 @@
-.env
+# Python virtual environments
 .venv/
+.venv-rag/
+venv/
+
+# RAG vector database
+vector_store/
+
+# Python cache
 __pycache__/
-*.pyc
-# Uploaded X-ray images (local data)
+*.py[cod]
+
+# Environment secrets
+.env
+# Uploaded X-ray images
 uploads/
